@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="شبكة الملفات البشرية - مشاركة الملفات مباشرة بين المتصفحات">
+    <title>شبكة الملفات البشرية | Human CDN</title>
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+
+    <!-- Styles -->
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+    <!-- External Libraries - MUST load before app scripts -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://unpkg.com/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <script src="https://unpkg.com/jsqr@1.4.0/dist/jsQR.js"></script>
+
+    <div id="app">
+        <!-- Header -->
+        <header class="header">
+            <div class="logo">
+                <span class="logo-icon">🌐</span>
+                <h1>شبكة الملفات البشرية</h1>
+            </div>
+            <p class="tagline">مشاركة سريعة • خاصة • آمنة</p>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Mode Selection -->
+            <div class="mode-selector" v-if="!mode">
+                <div class="mode-card" @click="setMode('sender')">
+                    <div class="mode-icon">📤</div>
+                    <h2>إرسال ملف</h2>
+                    <p>اختر ملفاً وشاركه مع الآخرين</p>
+                </div>
+                <div class="mode-card" @click="setMode('receiver')">
+                    <div class="mode-icon">📥</div>
+                    <h2>استلام ملف</h2>
+                    <p>امسح رمز QR لاستلام الملف</p>
+                </div>
+            </div>
+
+            <!-- Sender View -->
+            <div class="sender-view" v-if="mode === 'sender'">
+                <!-- File Selection -->
+                <div class="file-drop-zone" :class="{ 'drag-over': isDragging, 'has-file': selectedFile }"
+                    @dragover.prevent="isDragging = true" @dragleave="isDragging = false"
+                    @drop.prevent="handleFileDrop">
+
+                    <div v-if="!selectedFile" class="drop-content">
+                        <div class="drop-icon">📁</div>
+                        <p>اسحب الملف هنا أو</p>
+                        <label class="file-input-label">
+                            <input type="file" @change="handleFileSelect" hidden>
+                            <span class="btn btn-primary">اختر ملفاً</span>
+                        </label>
+                    </div>
+
+                    <div v-else class="file-info">
+                        <div class="file-icon">📄</div>
+                        <div class="file-details">
+                            <h3>{{ selectedFile.name }}</h3>
+                            <p>{{ formatFileSize(selectedFile.size) }}</p>
+                        </div>
+                        <button class="btn btn-danger btn-small" @click="clearFile">✕</button>
+                    </div>
+                </div>
+
+                <!-- Generate QR Button -->
+                <button class="btn btn-primary btn-large" @click="startSharing"
+                    :disabled="!selectedFile || isConnecting" v-if="!sessionId">
+                    <span v-if="!isConnecting">إنشاء رمز المشاركة</span>
+                    <span v-else class="loading-text">جاري الإنشاء...</span>
+                </button>
+
+                <!-- QR Code Display -->
+                <div class="qr-section" v-if="sessionId">
+                    <div class="qr-container" id="qr-container"></div>
+                    <p class="qr-instruction">اطلب من المستلم مسح هذا الرمز</p>
+                    <div class="session-id">
+                        <span>رمز الجلسة:</span>
+                        <code>{{ sessionId }}</code>
+                    </div>
+                </div>
+
+                <!-- Transfer Progress -->
+                <div class="transfer-section" v-if="transferStatus !== 'idle'">
+                    <div class="status-indicator" :class="transferStatus">
+                        <span class="status-dot"></span>
+                        <span>{{ statusText }}</span>
+                    </div>
+
+                    <div class="progress-container" v-if="transferStatus === 'transferring'">
+                        <div class="progress-bar">
+                            <div class="progress-fill" :style="{ width: progressPercent + '%' }"></div>
+                        </div>
+                        <div class="progress-info">
+                            <span>{{ progressPercent.toFixed(1) }}%</span>
+                            <span>{{ formatFileSize(bytesSent) }} / {{ formatFileSize(totalBytes) }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Receiver View -->
+            <div class="receiver-view" v-if="mode === 'receiver'">
+                <!-- QR Scanner -->
+                <div class="scanner-section" v-if="!sessionId">
+                    <div class="scanner-container" :class="{ 'scanning': isScanning }">
+                        <video id="scanner-video" autoplay playsinline></video>
+                        <div class="scanner-overlay">
+                            <div class="scanner-frame"></div>
+                        </div>
+                    </div>
+
+                    <button class="btn btn-primary btn-large" @click="toggleScanner">
+                        <span v-if="!isScanning">بدء المسح 📷</span>
+                        <span v-else>إيقاف المسح</span>
+                    </button>
+
+                    <div class="manual-entry">
+                        <p>أو أدخل رمز الجلسة يدوياً:</p>
+                        <div class="manual-input-group">
+                            <input type="text" v-model="manualSessionId" placeholder="رمز الجلسة">
+                            <button class="btn btn-secondary" @click="joinManually" :disabled="!manualSessionId">
+                                انضم
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- File Info & Download -->
+                <div class="download-section" v-if="sessionId">
+                    <div class="file-preview" v-if="incomingFile">
+                        <div class="file-icon large">📄</div>
+                        <h3>{{ incomingFile.name }}</h3>
+                        <p>{{ formatFileSize(incomingFile.size) }}</p>
+                    </div>
+
+                    <div class="status-indicator" :class="transferStatus">
+                        <span class="status-dot"></span>
+                        <span>{{ statusText }}</span>
+                    </div>
+
+                    <div class="progress-container" v-if="transferStatus === 'transferring'">
+                        <div class="progress-bar">
+                            <div class="progress-fill" :style="{ width: progressPercent + '%' }"></div>
+                        </div>
+                        <div class="progress-info">
+                            <span>{{ progressPercent.toFixed(1) }}%</span>
+                            <span>{{ formatFileSize(bytesReceived) }} / {{ formatFileSize(totalBytes) }}</span>
+                        </div>
+                    </div>
+
+                    <button class="btn btn-success btn-large" v-if="transferStatus === 'completed'"
+                        @click="downloadFile">
+                        💾 حفظ الملف
+                    </button>
+                </div>
+            </div>
+
+            <!-- Back Button -->
+            <button class="btn btn-ghost back-btn" v-if="mode" @click="goBack">
+                ← رجوع
+            </button>
+        </main>
+
+        <!-- Toast Notifications -->
+        <div class="toast-container">
+            <div class="toast" v-for="toast in toasts" :key="toast.id" :class="toast.type">
+                {{ toast.message }}
+            </div>
+        </div>
+    </div>
+
+    <!-- App Scripts - load after libraries -->
+    <script src="js/storage.js"></script>
+    <script src="js/signaling.js"></script>
+    <script src="js/webrtc.js"></script>
+    <script src="js/file-handler.js"></script>
+    <script src="js/qr-handler.js"></script>
+    <script src="js/app.js"></script>
+</body>
+
+</html>
